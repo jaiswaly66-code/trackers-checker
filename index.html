@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Team Bulk Tracker Checker</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 1100px; margin: 24px auto; padding: 0 16px; background: #f8fafc; }
+    h2 { margin-bottom: 8px; }
+    textarea { width: 100%; height: 180px; font-family: monospace; padding: 10px; box-sizing: border-box; }
+    .controls { margin: 12px 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    button { padding: 10px 18px; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    .btn-primary { background: #2563eb; color: #fff; }
+    .btn-secondary { background: #059669; color: #fff; }
+    table { width: 100%; border-collapse: collapse; background: #fff; margin-top: 16px; font-size: 13px; }
+    th, td { border: 1px solid #e2e8f0; padding: 8px; text-align: left; }
+    th { background: #f1f5f9; }
+    .SUCCESS { color: #15803d; font-weight: bold; }
+    .FAILED { color: #b91c1c; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h2>Team Bulk Tracker Checker (Real-Time UDP + HTTP)</h2>
+  <p>Google Sheet / Excel se <b>Info Hash</b> aur <b>Tracker URL</b> ke columns copy karke neeche paste karein:</p>
+  <textarea id="input" placeholder="327D83B592BA4DD592AC4669B77C44AADC37B664&#9;udp://tracker.opentrackr.org:1337/announce"></textarea>
+  <div class="controls">
+    <button class="btn-primary" onclick="runCheck()">Start Bulk Check</button>
+    <button class="btn-secondary" onclick="exportCSV()">Download CSV</button>
+    <span id="summary"></span>
+  </div>
+  <table>
+    <thead>
+      <tr><th>#</th><th>Info Hash</th><th>Tracker URL</th><th>Status</th><th>Details</th></tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+
+  <script>
+    let latestResults = [];
+
+    async function runCheck() {
+      const raw = document.getElementById('input').value.trim();
+      if (!raw) return;
+
+      const items = raw.split(/\r?\n/).map(line => {
+        const parts = line.split(/\t|,|\s+/).map(s => s.trim()).filter(Boolean);
+        return { hash: parts[0] || '', url: parts[1] || '' };
+      }).filter(x => x.hash || x.url);
+
+      document.getElementById('summary').textContent = `Checking ${items.length} links...`;
+      const start = performance.now();
+
+      const res = await fetch('/check-bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items })
+      });
+      const data = await res.json();
+      latestResults = data.results;
+
+      const sec = ((performance.now() - start) / 1000).toFixed(2);
+      const ok = latestResults.filter(r => r.status === 'SUCCESS').length;
+      document.getElementById('summary').textContent = `Done in ${sec}s | SUCCESS: ${ok} | FAILED: ${latestResults.length - ok}`;
+
+      const tbody = document.getElementById('tbody');
+      tbody.innerHTML = latestResults.map((r, i) => `
+        <tr>
+          <td>${i + 1}</td>
+          <td>${r.hash}</td>
+          <td>${r.url}</td>
+          <td class="${r.status}">${r.status}</td>
+          <td>${r.details}</td>
+        </tr>
+      `).join('');
+    }
+
+    function exportCSV() {
+      if (!latestResults.length) return;
+      const csv = ['Info Hash,Tracker URL,Status,Details']
+        .concat(latestResults.map(r => `"${r.hash}","${r.url}","${r.status}","${r.details}"`))
+        .join('\n');
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'tracker_results.csv';
+      a.click();
+    }
+  </script>
+</body>
+</html>
