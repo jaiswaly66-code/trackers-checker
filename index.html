@@ -1,41 +1,216 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <title>Team Bulk Tracker Checker</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Team Bulk Tracker Checker (UDP + HTTP)</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 1100px; margin: 24px auto; padding: 0 16px; background: #f8fafc; }
-    h2 { margin-bottom: 8px; }
-    textarea { width: 100%; height: 180px; font-family: monospace; padding: 10px; box-sizing: border-box; }
-    .controls { margin: 12px 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    button { padding: 10px 18px; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 1200px;
+      margin: 24px auto;
+      padding: 0 16px;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    h2 { margin-bottom: 6px; }
+    .note {
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin-bottom: 12px;
+    }
+    textarea {
+      width: 100%;
+      height: 170px;
+      font-family: monospace;
+      padding: 10px;
+      box-sizing: border-box;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      background: #fff;
+    }
+    .controls {
+      margin: 12px 0;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    button {
+      padding: 9px 15px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 600;
+    }
     .btn-primary { background: #2563eb; color: #fff; }
+    .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
     .btn-secondary { background: #059669; color: #fff; }
-    table { width: 100%; border-collapse: collapse; background: #fff; margin-top: 16px; font-size: 13px; }
-    th, td { border: 1px solid #e2e8f0; padding: 8px; text-align: left; }
+    .btn-filter { background: #e2e8f0; color: #1e293b; }
+    .btn-filter.active { background: #1e293b; color: #fff; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: #fff;
+      margin-top: 12px;
+      font-size: 13px;
+    }
+    th, td {
+      border: 1px solid #e2e8f0;
+      padding: 8px;
+      text-align: left;
+      word-break: break-all;
+    }
     th { background: #f1f5f9; }
-    .SUCCESS { color: #15803d; font-weight: bold; }
-    .FAILED { color: #b91c1c; font-weight: bold; }
+    .SUCCESS { color: #15803d; font-weight: 700; }
+    .FAILED { color: #b91c1c; font-weight: 700; }
   </style>
 </head>
 <body>
-  <h2>Team Bulk Tracker Checker (Real-Time UDP + HTTP)</h2>
-  <p>Google Sheet / Excel se <b>Info Hash</b> aur <b>Tracker URL</b> ke columns copy karke neeche paste karein:</p>
-  <textarea id="input" placeholder="327D83B592BA4DD592AC4669B77C44AADC37B664&#9;udp://tracker.opentrackr.org:1337/announce"></textarea>
-  <div class="controls">
-    <button class="btn-primary" onclick="runCheck()">Start Bulk Check</button>
-    <button class="btn-secondary" onclick="exportCSV()">Download CSV</button>
-    <span id="summary"></span>
+  <h2>Team Bulk Tracker Checker (UDP + HTTP)</h2>
+  <div class="note">
+    <b>Kaise kaam karta hai:</b> Ghar ka laptop band ho tab bhi office browser se chalega.
+    <b>udp://</b> trackers ke liye DNS-over-HTTPS se live host/IP check hota hai, aur <b>http(s)://</b> trackers ke liye browser se live reachability check hoti hai. (Browser sandbox mein UDP handshake/Seed-Leech count available nahi hota.)
   </div>
+
+  <textarea id="input" placeholder="327D83B592BA4DD592AC4669B77C44AADC37B664&#9;udp://tracker.opentrackr.org:1337/announce"></textarea>
+
+  <div class="controls">
+    <button class="btn-primary" id="runBtn" onclick="runCheck()">Start Bulk Check</button>
+    <button class="btn-secondary" onclick="exportCSV()">Download CSV</button>
+    <button class="btn-filter active" onclick="setFilter('ALL', this)">All</button>
+    <button class="btn-filter" onclick="setFilter('SUCCESS', this)">Success Only</button>
+    <button class="btn-filter" onclick="setFilter('FAILED', this)">Failed Only</button>
+    <span id="summary" style="font-weight: 600;"></span>
+  </div>
+
   <table>
     <thead>
-      <tr><th>#</th><th>Info Hash</th><th>Tracker URL</th><th>Status</th><th>Details</th></tr>
+      <tr>
+        <th>#</th>
+        <th>Info Hash</th>
+        <th>Tracker URL</th>
+        <th>Status</th>
+        <th>Details</th>
+      </tr>
     </thead>
     <tbody id="tbody"></tbody>
   </table>
 
   <script>
     let latestResults = [];
+    let currentFilter = 'ALL';
+    const dnsCache = new Map();
+
+    function setFilter(f, btn) {
+      currentFilter = f;
+      document.querySelectorAll('.btn-filter').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderTable();
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById('tbody');
+      const filtered = latestResults
+        .map((r, idx) => ({ ...r, num: idx + 1 }))
+        .filter(r => currentFilter === 'ALL' || r.status === currentFilter);
+
+      tbody.innerHTML = filtered.map(r => `
+        <tr>
+          <td>${r.num}</td>
+          <td>${escapeHtml(r.hash)}</td>
+          <td>${escapeHtml(r.url)}</td>
+          <td class="${r.status}">${r.status}</td>
+          <td>${escapeHtml(r.details)}</td>
+        </tr>
+      `).join('');
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    async function checkUdpViaDns(rawUrl) {
+      let parsed;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        return { status: 'FAILED', details: 'Invalid UDP URL' };
+      }
+
+      const host = parsed.hostname;
+      const port = parsed.port || '80';
+      if (!host) return { status: 'FAILED', details: 'Missing Host' };
+
+      if (dnsCache.has(host)) return dnsCache.get(host);
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const res = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(host)}&type=A`, {
+          signal: controller.signal
+        });
+        clearTimeout(timer);
+        const data = await res.json();
+        const answers = (data.Answer || []).filter(a => a.type === 1).map(a => a.data);
+
+        const out = answers.length > 0
+          ? { status: 'SUCCESS', details: `DNS Live (${answers[0]}:${port})` }
+          : { status: 'FAILED', details: 'DNS Dead / No A Record' };
+
+        dnsCache.set(host, out);
+        return out;
+      } catch (err) {
+        clearTimeout(timer);
+        const out = { status: 'FAILED', details: err.name === 'AbortError' ? 'DNS Timeout' : 'DNS Lookup Error' };
+        dnsCache.set(host, out);
+        return out;
+      }
+    }
+
+    async function checkHttpTracker(rawUrl) {
+      let parsed;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        return { status: 'FAILED', details: 'Invalid HTTP URL' };
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        await fetch(parsed.toString(), { mode: 'no-cors', signal: controller.signal });
+        clearTimeout(timer);
+        return { status: 'SUCCESS', details: 'HTTP Reachable' };
+      } catch (err) {
+        clearTimeout(timer);
+        return {
+          status: 'FAILED',
+          details: err.name === 'AbortError' ? 'HTTP Timeout' : 'Unreachable / Blocked'
+        };
+      }
+    }
+
+    async function checkSingleRow({ hash, url }) {
+      if (!/^[0-9a-fA-F]{40}$/.test(hash)) {
+        return { hash, url, status: 'FAILED', details: 'Invalid Info Hash' };
+      }
+      const lower = (url || '').toLowerCase();
+      let res;
+      if (lower.startsWith('udp://')) {
+        res = await checkUdpViaDns(url);
+      } else if (lower.startsWith('http://') || lower.startsWith('https://')) {
+        res = await checkHttpTracker(url);
+      } else {
+        res = { status: 'FAILED', details: 'Unsupported Protocol' };
+      }
+      return { hash, url, ...res };
+    }
 
     async function runCheck() {
       const raw = document.getElementById('input').value.trim();
@@ -46,31 +221,38 @@
         return { hash: parts[0] || '', url: parts[1] || '' };
       }).filter(x => x.hash || x.url);
 
-      document.getElementById('summary').textContent = `Checking ${items.length} links...`;
+      const btn = document.getElementById('runBtn');
+      btn.disabled = true;
+      latestResults = [];
+      renderTable();
+
+      const BATCH_SIZE = 200;
+      const CONCURRENCY = 25;
       const start = performance.now();
 
-      const res = await fetch('/check-bulk', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items })
-      });
-      const data = await res.json();
-      latestResults = data.results;
+      for (let i = 0; i < items.length; i += BATCH_SIZE) {
+        const batch = items.slice(i, i + BATCH_SIZE);
+        document.getElementById('summary').textContent =
+          `Checking ${Math.min(i + BATCH_SIZE, items.length)} / ${items.length}...`;
+
+        let idx = 0;
+        const batchOut = new Array(batch.length);
+        async function worker() {
+          while (idx < batch.length) {
+            const cur = idx++;
+            batchOut[cur] = await checkSingleRow(batch[cur]);
+          }
+        }
+        await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+        latestResults.push(...batchOut);
+        renderTable();
+      }
 
       const sec = ((performance.now() - start) / 1000).toFixed(2);
       const ok = latestResults.filter(r => r.status === 'SUCCESS').length;
-      document.getElementById('summary').textContent = `Done in ${sec}s | SUCCESS: ${ok} | FAILED: ${latestResults.length - ok}`;
-
-      const tbody = document.getElementById('tbody');
-      tbody.innerHTML = latestResults.map((r, i) => `
-        <tr>
-          <td>${i + 1}</td>
-          <td>${r.hash}</td>
-          <td>${r.url}</td>
-          <td class="${r.status}">${r.status}</td>
-          <td>${r.details}</td>
-        </tr>
-      `).join('');
+      document.getElementById('summary').textContent =
+        `Done in ${sec}s | Total: ${latestResults.length} | SUCCESS: ${ok} | FAILED: ${latestResults.length - ok}`;
+      btn.disabled = false;
     }
 
     function exportCSV() {
