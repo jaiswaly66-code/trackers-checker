@@ -161,7 +161,7 @@
     let currentFilter = 'ALL';
 
     const apiInput = document.getElementById('apiUrl');
-    apiInput.value = localStorage.getItem('tracker_api_url') || 'http://localhost:3000';
+    apiInput.value = localStorage.getItem('tracker_api_url') || 'https://trackers-checker.go.altare.global';
     apiInput.addEventListener('input', () => {
       localStorage.setItem('tracker_api_url', apiInput.value.trim().replace(/\/+$/, ''));
     });
