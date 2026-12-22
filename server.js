@@ -12,8 +12,9 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.static(__dirname));
 
-const TIMEOUT_MS = 3000;
-const CONCURRENCY = 100;
+const TIMEOUT_MS = 6000;   // 3s se badha kar 6s
+const CONCURRENCY = 20;    // 100 se kam karke 20 (rate-limit aur packet drop rokne ke liye)
+const UDP_RETRIES = 2;     // Agar UDP packet drop ho to 2 baar retry
 const dnsCache = new Map();
 
 async function resolveHost(host) {
@@ -28,20 +29,8 @@ async function resolveHost(host) {
   }
 }
 
-function checkUdp(trackerUrl, infoHashHex) {
-  return new Promise(async (resolve) => {
-    let parsed;
-    try {
-      parsed = new URL(trackerUrl);
-    } catch {
-      return resolve({ status: 'FAILED', details: 'Invalid URL' });
-    }
-
-    const host = parsed.hostname;
-    const port = parseInt(parsed.port || '80', 10);
-    const ip = await resolveHost(host);
-    if (!ip) return resolve({ status: 'FAILED', details: 'DNS Dead' });
-
+function checkUdpOnce(ip, port, infoHashHex) {
+  return new Promise((resolve) => {
     const socket = dgram.createSocket('udp4');
     const infoHash = Buffer.from(infoHashHex, 'hex');
     const peerId = crypto.randomBytes(20);
@@ -87,6 +76,28 @@ function checkUdp(trackerUrl, infoHashHex) {
 
     socket.send(connReq, port, ip);
   });
+}
+
+async function checkUdp(trackerUrl, infoHashHex) {
+  let parsed;
+  try {
+    parsed = new URL(trackerUrl);
+  } catch {
+    return { status: 'FAILED', details: 'Invalid URL' };
+  }
+
+  const host = parsed.hostname;
+  const port = parseInt(parsed.port || '80', 10);
+  const ip = await resolveHost(host);
+  if (!ip) return { status: 'FAILED', details: 'DNS Dead' };
+
+  let lastResult = { status: 'FAILED', details: 'Timeout' };
+  for (let attempt = 0; attempt <= UDP_RETRIES; attempt++) {
+    lastResult = await checkUdpOnce(ip, port, infoHashHex);
+    if (lastResult.status === 'SUCCESS') return lastResult;
+    if (lastResult.details !== 'Timeout') return lastResult;
+  }
+  return lastResult;
 }
 
 async function checkHttp(trackerUrl, infoHashHex) {
