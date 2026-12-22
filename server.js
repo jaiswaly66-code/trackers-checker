@@ -12,9 +12,9 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.static(__dirname));
 
-const TIMEOUT_MS = 6000;   // 3s se badha kar 6s
-const CONCURRENCY = 20;    // 100 se kam karke 20 (rate-limit aur packet drop rokne ke liye)
-const UDP_RETRIES = 2;     // Agar UDP packet drop ho to 2 baar retry
+const TIMEOUT_MS = 3500;   // 3.5s per attempt (fast + live trackers ke liye kaafi)
+const CONCURRENCY = 50;    // 50 parallel checks (fast speed, kam packet drop)
+const UDP_RETRIES = 1;     // 1 retry (max 7s per dead tracker instead of 18s)
 const dnsCache = new Map();
 
 async function resolveHost(host) {
